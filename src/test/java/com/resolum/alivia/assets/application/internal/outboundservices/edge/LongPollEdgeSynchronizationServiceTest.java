@@ -132,6 +132,14 @@ class LongPollEdgeSynchronizationServiceTest {
         var future = service.awaitNewerTable(7L, 3L, 12L, Duration.ofMillis(50));
 
         assertTrue(future.get(2, TimeUnit.SECONDS).isEmpty());
+        assertWaitersEventuallyRemoved();
+    }
+
+    private void assertWaitersEventuallyRemoved() throws InterruptedException {
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+        while (service.waiting() != 0 && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
         assertEquals(0, service.waiting());
     }
 
