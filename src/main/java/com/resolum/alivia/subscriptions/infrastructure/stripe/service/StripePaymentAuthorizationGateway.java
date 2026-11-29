@@ -56,7 +56,12 @@ public class StripePaymentAuthorizationGateway implements PaymentAuthorizationGa
     public void cancel(StripePaymentIntentId id) {
         if (secretKey.isBlank()) throw new PreauthorizationUnavailable("Stripe no está configurado.");
         try { new StripeClient(secretKey).paymentIntents().cancel(id.value()); }
-        catch (StripeException exception) { throw new PreauthorizationUnavailable("No se pudo liberar la retención.", exception); }
+        catch (StripeException exception) {
+            // Already canceled in Stripe (expired hold or dashboard): the hold is released, which is what was asked.
+            var error = exception.getStripeError();
+            if (error != null && error.getPaymentIntent() != null && "canceled".equals(error.getPaymentIntent().getStatus())) return;
+            throw new PreauthorizationUnavailable("No se pudo liberar la retención.", exception);
+        }
     }
 
     @Override
