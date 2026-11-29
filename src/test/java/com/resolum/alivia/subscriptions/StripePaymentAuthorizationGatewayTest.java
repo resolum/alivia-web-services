@@ -7,6 +7,8 @@ import com.resolum.alivia.subscriptions.infrastructure.stripe.service.StripePaym
 import com.stripe.StripeClient;
 import com.stripe.exception.ApiException;
 import com.stripe.exception.CardException;
+import com.stripe.exception.InvalidRequestException;
+import com.stripe.model.StripeError;
 import com.stripe.model.PaymentIntent;
 import com.stripe.net.RequestOptions;
 import com.stripe.param.PaymentIntentCreateParams;
@@ -119,5 +121,36 @@ class StripePaymentAuthorizationGatewayTest {
             assertThrows(PreauthorizationUnavailable.class, () -> gateway.retrieve(id));
             assertThrows(PreauthorizationUnavailable.class, () -> gateway.cancel(id));
         }
+    }
+
+    @Test void cancelTreatsAlreadyCanceledIntentAsReleased() throws Exception {
+        var service = mock(PaymentIntentService.class);
+        var failure = unexpectedState("canceled");
+        when(service.cancel("pi_test")).thenThrow(failure);
+        try (MockedConstruction<StripeClient> ignored = mockConstruction(StripeClient.class,
+                (client, context) -> when(client.paymentIntents()).thenReturn(service))) {
+            assertDoesNotThrow(() -> gateway.cancel(new StripePaymentIntentId("pi_test")));
+        }
+    }
+
+    @Test void cancelStillFailsWhenIntentIsInAnotherState() throws Exception {
+        var service = mock(PaymentIntentService.class);
+        var failure = unexpectedState("succeeded");
+        when(service.cancel("pi_test")).thenThrow(failure);
+        try (MockedConstruction<StripeClient> ignored = mockConstruction(StripeClient.class,
+                (client, context) -> when(client.paymentIntents()).thenReturn(service))) {
+            assertThrows(PreauthorizationUnavailable.class, () -> gateway.cancel(new StripePaymentIntentId("pi_test")));
+        }
+    }
+
+    private static InvalidRequestException unexpectedState(String intentStatus) {
+        var intent = mock(PaymentIntent.class);
+        when(intent.getStatus()).thenReturn(intentStatus);
+        var error = mock(StripeError.class);
+        when(error.getPaymentIntent()).thenReturn(intent);
+        var exception = new InvalidRequestException("unexpected state", null, "req_test",
+                "payment_intent_unexpected_state", 400, null);
+        exception.setStripeError(error);
+        return exception;
     }
 }
