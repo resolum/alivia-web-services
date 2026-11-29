@@ -65,6 +65,23 @@ public class ExternalProfilesService {
             String dni,
             LocalDate birthDate,
             String phoneNumber) {
+        return createStaffProfile(null, corporateEmail, photoData, photoFileName, firstName, lastName, dni,
+                birthDate, phoneNumber);
+    }
+
+    /**
+     * Creates the staff profile of an administrator and links it to its IAM account when {@code userId} is given.
+     */
+    public StaffProfileId createStaffProfile(
+            Long userId,
+            String corporateEmail,
+            byte[] photoData,
+            String photoFileName,
+            String firstName,
+            String lastName,
+            String dni,
+            LocalDate birthDate,
+            String phoneNumber) {
 
         if (profilesContextFacade.existsStaffProfileByEmailAddress(corporateEmail)) {
             throw new EmailAddressAlreadyExists(corporateEmail);
@@ -77,7 +94,7 @@ public class ExternalProfilesService {
 
         try {
             Long profileId = profilesContextFacade.createStaffProfile(
-                    corporateEmail, photo.url(), photo.publicId(), phoneNumber, firstName, lastName, dni, birthDate);
+                    userId, corporateEmail, photo.url(), photo.publicId(), phoneNumber, firstName, lastName, dni, birthDate);
             return new StaffProfileId(profileId);
         } catch (EmailAddressAlreadyExistsException e) {
             throw new EmailAddressAlreadyExists(corporateEmail);

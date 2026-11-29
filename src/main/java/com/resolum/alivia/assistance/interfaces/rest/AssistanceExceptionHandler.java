@@ -1,6 +1,7 @@
 package com.resolum.alivia.assistance.interfaces.rest;
 
 import com.resolum.alivia.assistance.domain.exceptions.ActivityAssignmentNotActiveException;
+import com.resolum.alivia.assistance.domain.exceptions.AssistanceAccessDeniedException;
 import com.resolum.alivia.assistance.domain.exceptions.ActivityAssignmentNotFoundException;
 import com.resolum.alivia.assistance.domain.exceptions.AssistedPersonNotFoundException;
 import com.resolum.alivia.assistance.domain.exceptions.AssistedPersonNotManagedByRelativeException;
@@ -16,6 +17,7 @@ import com.resolum.alivia.assistance.domain.exceptions.DayNotClosedYetException;
 import com.resolum.alivia.assistance.domain.exceptions.DniAlreadyExistsException;
 import com.resolum.alivia.assistance.domain.exceptions.EmailAddressAlreadyExistsException;
 import com.resolum.alivia.assistance.domain.exceptions.InvalidScheduleException;
+import com.resolum.alivia.assistance.domain.exceptions.InvalidSummaryRangeException;
 import com.resolum.alivia.assistance.domain.exceptions.InvitationAlreadyExistsException;
 import com.resolum.alivia.assistance.domain.exceptions.InvitationExpiredException;
 import com.resolum.alivia.assistance.domain.exceptions.InvitationNotForUserException;
@@ -66,6 +68,7 @@ public class AssistanceExceptionHandler {
 
     // 403 Forbidden
     @ExceptionHandler({
+            AssistanceAccessDeniedException.class,
             AssistedPersonNotManagedByRelativeException.class,
             InvitationNotForUserException.class,
             NotResponsibleForActivityException.class,
@@ -110,6 +113,7 @@ public class AssistanceExceptionHandler {
     // 400 Bad Request
     @ExceptionHandler({
             InvalidScheduleException.class,
+            InvalidSummaryRangeException.class,
             DayNotClosedYetException.class,
             OccurrenceNotScheduledException.class,
             OccurrenceNotStartedException.class,

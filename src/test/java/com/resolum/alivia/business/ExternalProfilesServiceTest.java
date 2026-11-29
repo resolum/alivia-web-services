@@ -54,7 +54,7 @@ class ExternalProfilesServiceTest {
         when(profilesContextFacade.existsStaffProfileByDni("12345678")).thenReturn(false);
         when(storageService.upload(any(), eq("photo.png")))
                 .thenReturn(Map.of("url", "http://cloud.com/photo.png", "publicId", "pub123"));
-        when(profilesContextFacade.createStaffProfile(any(), any(), any(), any(), any(), any(), any(), any()))
+        when(profilesContextFacade.createStaffProfile(any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(10L);
 
         var result = service.createStaffProfile(
@@ -99,7 +99,7 @@ class ExternalProfilesServiceTest {
     void createStaffProfileCatchesEmailException() {
         when(profilesContextFacade.existsStaffProfileByEmailAddress("admin@test.com")).thenReturn(false);
         when(profilesContextFacade.existsStaffProfileByDni("12345678")).thenReturn(false);
-        when(profilesContextFacade.createStaffProfile(any(), any(), any(), any(), any(), any(), any(), any()))
+        when(profilesContextFacade.createStaffProfile(any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new EmailAddressAlreadyExistsException(new EmailAddress("admin@test.com")));
 
         assertThatThrownBy(() -> service.createStaffProfile(
@@ -113,7 +113,7 @@ class ExternalProfilesServiceTest {
     void createStaffProfileCatchesDniException() {
         when(profilesContextFacade.existsStaffProfileByEmailAddress("admin@test.com")).thenReturn(false);
         when(profilesContextFacade.existsStaffProfileByDni("12345678")).thenReturn(false);
-        when(profilesContextFacade.createStaffProfile(any(), any(), any(), any(), any(), any(), any(), any()))
+        when(profilesContextFacade.createStaffProfile(any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new DniAlreadyExistsException(new Dni("12345678")));
 
         assertThatThrownBy(() -> service.createStaffProfile(

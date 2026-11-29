@@ -5,6 +5,7 @@ import com.resolum.alivia.shared.domain.model.valueobjects.TimeRange;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Anti-corruption layer of HCM for the contexts that send technicians to a home.
@@ -35,4 +36,19 @@ public interface HcmContextFacade {
      * @return the employee identifier, or empty when the account is not an active technician
      */
     Optional<Long> fetchTechnicianIdOfUser(Long userId);
+
+    /**
+     * IAM user of the technician that Operations stores in an order, to notify them.
+     *
+     * @param employeeId the employee identifier
+     * @return the user identifier, or empty when the employee does not exist
+     */
+    Optional<Long> fetchUserIdOfTechnician(Long employeeId);
+
+    /**
+     * Returns the account ids of the employees of a business, whatever their status.
+     *
+     * @param businessId the business; {@code null} means the default business
+     */
+    Set<Long> fetchUserIdsOfBusiness(Long businessId);
 }

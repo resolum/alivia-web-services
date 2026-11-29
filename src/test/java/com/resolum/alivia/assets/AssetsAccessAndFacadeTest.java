@@ -12,6 +12,7 @@ import com.resolum.alivia.assets.domain.services.DeviceAssignmentCommandService;
 import com.resolum.alivia.assets.domain.model.commands.RegisterDeviceCommand;
 import com.resolum.alivia.assets.domain.model.queries.GetDeviceByMacAddressQuery;
 import com.resolum.alivia.assets.domain.model.queries.GetEdgeByMacAddressQuery;
+import com.resolum.alivia.assets.domain.model.queries.GetInstallationEdgesQuery;
 import com.resolum.alivia.assets.domain.services.DeviceCommandService;
 import com.resolum.alivia.assets.domain.services.HouseholdDeviceRegistryCommandService;
 import com.resolum.alivia.assets.domain.services.DeviceQueryService;
@@ -235,7 +236,7 @@ class AssetsAccessAndFacadeTest {
         var devices = mock(DeviceQueryService.class);
         var edges = mock(EdgeQueryService.class);
         var facade = new AssetsContextFacadeImpl(devices, mock(DeviceCommandService.class),
-                mock(EdgeCommandService.class), edges, mock(HouseholdDeviceRegistryCommandService.class), mock(DeviceAssignmentCommandService.class));
+                mock(EdgeCommandService.class), edges, mock(HouseholdDeviceRegistryCommandService.class), mock(DeviceAssignmentCommandService.class), mock(HouseholdDeviceRegistryQueryService.class));
         var device = new Device("AA:BB:CC:DD:EE:FF", "Luz", "LIGHT", 1L);
         ReflectionTestUtils.setField(device, "id", 7L);
         var edge = new Edge(1L, "AA:BB:CC:DD:EE:00", "ACTUATOR_EDGE");
@@ -249,6 +250,27 @@ class AssetsAccessAndFacadeTest {
         assertEquals(Optional.empty(), facade.fetchDeviceByMacAddress("AA:BB:CC:DD:EE:99"));
         assertEquals(Optional.of(3L), facade.fetchEdgeByMacAddress("AA:BB:CC:DD:EE:00"));
         assertEquals(Optional.empty(), facade.fetchEdgeByMacAddress("AA:BB:CC:DD:EE:99"));
+    }
+
+    @Test
+    void theFacadeDescribesDevicesAndEdgesAsInventoryAssets() {
+        var devices = mock(DeviceQueryService.class);
+        var edges = mock(EdgeQueryService.class);
+        var facade = new AssetsContextFacadeImpl(devices, mock(DeviceCommandService.class),
+                mock(EdgeCommandService.class), edges, mock(HouseholdDeviceRegistryCommandService.class),
+                mock(DeviceAssignmentCommandService.class), mock(HouseholdDeviceRegistryQueryService.class));
+        var device = new Device("AA:BB:CC:DD:EE:FF", "Luz", "LIGHT", 1L);
+        ReflectionTestUtils.setField(device, "id", 7L);
+        var edge = new Edge(1L, "AA:BB:CC:DD:EE:00", "ACTUATOR_EDGE");
+        ReflectionTestUtils.setField(edge, "id", 3L);
+        when(devices.handle(any(GetDeviceByMacAddressQuery.class))).thenAnswer(invocation ->
+                ((GetDeviceByMacAddressQuery) invocation.getArgument(0)).macAddress().endsWith("FF") ? Optional.of(device) : Optional.empty());
+        when(edges.handle(any(GetEdgeByMacAddressQuery.class))).thenAnswer(invocation ->
+                ((GetEdgeByMacAddressQuery) invocation.getArgument(0)).macAddress().endsWith("00") ? Optional.of(edge) : Optional.empty());
+
+        assertFalse(facade.fetchInventoryAssetByMacAddress("AA:BB:CC:DD:EE:FF").orElseThrow().edge());
+        assertTrue(facade.fetchInventoryAssetByMacAddress("AA:BB:CC:DD:EE:00").orElseThrow().edge());
+        assertTrue(facade.fetchInventoryAssetByMacAddress("AA:BB:CC:DD:EE:99").isEmpty());
     }
 
     @Test
@@ -268,11 +290,35 @@ class AssetsAccessAndFacadeTest {
         var registryService = mock(HouseholdDeviceRegistryCommandService.class);
         when(registryService.handle(any(RegisterInstallationCommand.class))).thenReturn(11L);
         var facade = new AssetsContextFacadeImpl(mock(DeviceQueryService.class), mock(DeviceCommandService.class),
-                mock(EdgeCommandService.class), mock(EdgeQueryService.class), registryService, mock(DeviceAssignmentCommandService.class));
+                mock(EdgeCommandService.class), mock(EdgeQueryService.class), registryService, mock(DeviceAssignmentCommandService.class), mock(HouseholdDeviceRegistryQueryService.class));
 
         assertEquals(11L, facade.registerInstallation(3L, 5L, 1L));
 
         verify(registryService).handle(new RegisterInstallationCommand(3L, 5L, 1L));
+    }
+
+    @Test
+    void theFacadeEnsuresAndManagesTheEdgesOfAnInstallation() {
+        var commands = mock(HouseholdDeviceRegistryCommandService.class);
+        var queries = mock(HouseholdDeviceRegistryQueryService.class);
+        var facade = new AssetsContextFacadeImpl(mock(DeviceQueryService.class), mock(DeviceCommandService.class),
+                mock(EdgeCommandService.class), mock(EdgeQueryService.class), commands,
+                mock(DeviceAssignmentCommandService.class), queries);
+        when(queries.handle(new GetInstallationEdgesQuery(3L)))
+                .thenReturn(Optional.of(new InstallationEdges(3L, 7L, null, null)));
+        when(queries.handle(new GetInstallationEdgesQuery(4L))).thenReturn(Optional.empty());
+        when(commands.handle(new RegisterInstallationCommand(4L, 5L, 1L))).thenReturn(4L);
+
+        assertEquals(3L, facade.ensureInstallation(3L, 5L, 1L));
+        assertEquals(4L, facade.ensureInstallation(4L, 5L, 1L));
+        assertTrue(facade.installationHasEdgeType(3L, "MICROPHONE_EDGE"));
+        assertFalse(facade.installationHasEdgeType(3L, "ACTUATOR_EDGE"));
+        assertFalse(facade.installationHasEdgeType(4L, "MICROPHONE_EDGE"));
+
+        facade.placeEdge(3L, 8L);
+        facade.removeEdge(3L, 8L);
+        verify(commands).handle(new PlaceEdgeInInstallationCommand(3L, 8L));
+        verify(commands).handle(new RemoveEdgeFromInstallationCommand(3L, 8L));
     }
 
     @Test
@@ -283,7 +329,7 @@ class AssetsAccessAndFacadeTest {
         ReflectionTestUtils.setField(assignment, "id", 21L);
         when(assignments.handle(any(AssignDeviceToInstallationCommand.class))).thenReturn(assignment);
         var facade = new AssetsContextFacadeImpl(mock(DeviceQueryService.class), mock(DeviceCommandService.class),
-                mock(EdgeCommandService.class), mock(EdgeQueryService.class), mock(HouseholdDeviceRegistryCommandService.class), assignments);
+                mock(EdgeCommandService.class), mock(EdgeQueryService.class), mock(HouseholdDeviceRegistryCommandService.class), assignments, mock(HouseholdDeviceRegistryQueryService.class));
 
         assertEquals(21L, facade.assignDevice(3L, 7L, "sala", "Luz", 6L));
         facade.unassignDevice(7L, "Fin de la visita", 6L);

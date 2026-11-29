@@ -1,17 +1,28 @@
 package com.resolum.alivia.assistance.interfaces.rest.controllers;
 
+import com.resolum.alivia.assistance.application.internal.outboundservices.acl.ExternalIamService;
+import com.resolum.alivia.assistance.domain.exceptions.InvitationNotFoundException;
+import com.resolum.alivia.assistance.domain.exceptions.RelativeNotFoundException;
 import com.resolum.alivia.assistance.domain.model.aggregates.Relative;
 import com.resolum.alivia.assistance.domain.model.commands.AcceptInvitationCommand;
 import com.resolum.alivia.assistance.domain.model.commands.CreateInvitationCommand;
 import com.resolum.alivia.assistance.domain.model.commands.ResendInvitationCommand;
 import com.resolum.alivia.assistance.domain.model.commands.RevokeInvitationCommand;
+import com.resolum.alivia.assistance.domain.model.queries.GetAllAssistedPersonsQuery;
+import com.resolum.alivia.assistance.domain.model.queries.GetAssistedPersonByIdQuery;
+import com.resolum.alivia.assistance.domain.model.queries.GetAssistedPersonsByRelativeIdQuery;
 import com.resolum.alivia.assistance.domain.model.queries.GetInvitationByIdQuery;
 import com.resolum.alivia.assistance.domain.model.queries.GetInvitationsByAssistedPersonIdQuery;
 import com.resolum.alivia.assistance.domain.model.queries.GetPendingInvitationsByCaregiverUserIdQuery;
-import com.resolum.alivia.assistance.domain.repositories.AssistedPersonRepository;
-import com.resolum.alivia.assistance.domain.repositories.RelativeRepository;
+import com.resolum.alivia.assistance.domain.model.queries.GetRelativeByIdQuery;
+import com.resolum.alivia.assistance.domain.model.queries.GetRelativeByUserIdQuery;
+import com.resolum.alivia.assistance.domain.services.AssistedPersonQueryService;
+import com.resolum.alivia.assistance.domain.exceptions.AssistanceAccessDeniedException;
+import com.resolum.alivia.assistance.domain.services.AssistanceAccessService;
+import com.resolum.alivia.assistance.interfaces.rest.CallerIdentity;
 import com.resolum.alivia.assistance.domain.services.InvitationCommandService;
 import com.resolum.alivia.assistance.domain.services.InvitationQueryService;
+import com.resolum.alivia.assistance.domain.services.RelativeQueryService;
 import com.resolum.alivia.assistance.interfaces.rest.resources.AcceptInvitationResource;
 import com.resolum.alivia.assistance.interfaces.rest.resources.CreateInvitationResource;
 import com.resolum.alivia.assistance.interfaces.rest.resources.InvitationResource;
@@ -19,6 +30,7 @@ import com.resolum.alivia.assistance.interfaces.rest.transform.InvitationResourc
 import com.resolum.alivia.shared.domain.model.valueobjects.UserId;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -35,47 +47,54 @@ public class InvitationsController {
 
     private final InvitationCommandService commandService;
     private final InvitationQueryService queryService;
-    private final RelativeRepository relativeRepository;
-    private final AssistedPersonRepository assistedPersonRepository;
+    private final RelativeQueryService relativeQueryService;
+    private final AssistedPersonQueryService assistedPersonQueryService;
+    private final ExternalIamService externalIamService;
+    private final AssistanceAccessService accessService;
 
     public InvitationsController(InvitationCommandService commandService,
-                                InvitationQueryService queryService,
-                                RelativeRepository relativeRepository,
-                                AssistedPersonRepository assistedPersonRepository) {
+            InvitationQueryService queryService,
+            RelativeQueryService relativeQueryService,
+            AssistedPersonQueryService assistedPersonQueryService,
+            AssistanceAccessService accessService) {
+        this(commandService, queryService, relativeQueryService, assistedPersonQueryService, accessService, null);
+    }
+
+    @Autowired
+    public InvitationsController(InvitationCommandService commandService,
+            InvitationQueryService queryService,
+            RelativeQueryService relativeQueryService,
+            AssistedPersonQueryService assistedPersonQueryService,
+            AssistanceAccessService accessService,
+            @Autowired(required = false) ExternalIamService externalIamService) {
         this.commandService = commandService;
         this.queryService = queryService;
-        this.relativeRepository = relativeRepository;
-        this.assistedPersonRepository = assistedPersonRepository;
+        this.relativeQueryService = relativeQueryService;
+        this.assistedPersonQueryService = assistedPersonQueryService;
+        this.accessService = accessService;
+        this.externalIamService = externalIamService;
     }
 
     @PostMapping
     public ResponseEntity<Long> createInvitation(
             Principal principal,
             @RequestBody CreateInvitationResource resource) {
-        Long relativeId = resource.relativeId();
-        if (relativeId == null && principal != null) {
-            try {
-                UserId userId = new UserId(Long.valueOf(principal.getName()));
-                relativeId = relativeRepository.findByUserId(userId).map(Relative::getId).orElse(1L);
-            } catch (Exception e) {
-                relativeId = 1L;
-            }
-        }
-        if (relativeId == null) {
-            relativeId = 1L;
-        }
-
+        Long userId = CallerIdentity.requireUserId(principal);
         Long assistedPersonId = resource.assistedPersonId();
         if (assistedPersonId == null) {
-            var persons = assistedPersonRepository.findAllByRelativeId(relativeId);
-            assistedPersonId = persons.isEmpty() ? 1L : persons.get(0).getId();
+            // Without a person: the first one of the relative who is calling.
+            var relative = relativeQueryService.handle(new GetRelativeByUserIdQuery(userId))
+                    .orElseThrow(() -> new AssistanceAccessDeniedException("Only a relative may invite a caregiver."));
+            assistedPersonId = assistedPersonQueryService.handle(new GetAssistedPersonsByRelativeIdQuery(relative.getId()))
+                    .stream().findFirst().map(person -> person.getId())
+                    .orElseThrow(() -> new com.resolum.alivia.assistance.domain.exceptions.AssistedPersonNotFoundException(0L));
         }
+        var person = accessService.requireManage(assistedPersonId, userId);
 
         CreateInvitationCommand command = new CreateInvitationCommand(
-                relativeId,
-                assistedPersonId,
-                resource.inviteeEmail()
-        );
+                person.getRelative().getId(),
+                person.getId(),
+                resource.inviteeEmail());
         Long id = commandService.handle(command);
         return new ResponseEntity<>(id, HttpStatus.CREATED);
     }
@@ -85,14 +104,34 @@ public class InvitationsController {
             @PathVariable Long id,
             @RequestBody(required = false) AcceptInvitationResource resource,
             Principal principal) {
-        Long caregiverUserId = resource != null ? resource.caregiverUserId() : null;
-        if (caregiverUserId == null && principal != null) {
+        var invitation = queryService.handle(new GetInvitationByIdQuery(id))
+                .orElseThrow(() -> new InvitationNotFoundException(id));
+        String inviteeEmail = invitation.getInviteeEmail().email();
+        Long caregiverUserId = null;
+        if (principal != null) {
             try {
                 caregiverUserId = Long.valueOf(principal.getName());
-            } catch (Exception ignored) {}
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (caregiverUserId != null) {
+            // A signed-in user accepts only an invitation sent to the email of their own account.
+            String own = externalIamService == null ? null
+                    : externalIamService.fetchEmails(java.util.Set.of(new UserId(caregiverUserId))).get(new UserId(caregiverUserId));
+            if (own == null || !own.equalsIgnoreCase(inviteeEmail)) {
+                throw new AssistanceAccessDeniedException("The invitation was sent to another email.");
+            }
+        } else if (resource != null && resource.password() != null && !resource.password().isBlank()
+                && externalIamService != null) {
+            // Not signed in: the invitee creates the account of the invited email with a password.
+            String firstName = resource.firstName() != null && !resource.firstName().isBlank() ? resource.firstName() : "Cuidador";
+            String lastName = resource.lastName() != null && !resource.lastName().isBlank() ? resource.lastName() : "Invitado";
+            String phoneNumber = resource.phoneNumber() != null && !resource.phoneNumber().isBlank() ? resource.phoneNumber() : "51987654321";
+            caregiverUserId = externalIamService.registerCaregiverAccount(inviteeEmail, resource.password(), firstName, lastName, phoneNumber);
         }
         if (caregiverUserId == null) {
-            caregiverUserId = 1L;
+            // The user id of the body and a default account are never used to decide who accepts.
+            throw new AssistanceAccessDeniedException("Sign in, or choose a password, to accept the invitation.");
         }
         AcceptInvitationCommand command = new AcceptInvitationCommand(id, caregiverUserId);
         Long resultId = commandService.handle(command);
@@ -100,45 +139,17 @@ public class InvitationsController {
     }
 
     @PostMapping("/{id}/revoke")
-    public ResponseEntity<Long> revokeInvitation(
-            @PathVariable Long id,
-            @RequestParam(required = false) Long relativeId,
-            Principal principal) {
-        Long effectiveRelativeId = relativeId;
-        if (effectiveRelativeId == null && principal != null) {
-            try {
-                UserId userId = new UserId(Long.valueOf(principal.getName()));
-                effectiveRelativeId = relativeRepository.findByUserId(userId).map(Relative::getId).orElse(1L);
-            } catch (Exception e) {
-                effectiveRelativeId = 1L;
-            }
-        }
-        if (effectiveRelativeId == null) {
-            effectiveRelativeId = 1L;
-        }
-        RevokeInvitationCommand command = new RevokeInvitationCommand(id, effectiveRelativeId);
+    public ResponseEntity<Long> revokeInvitation(@PathVariable Long id, Principal principal) {
+        var invitation = accessService.requireManageInvitation(id, CallerIdentity.requireUserId(principal));
+        RevokeInvitationCommand command = new RevokeInvitationCommand(id, invitation.getAssistedPerson().getRelative().getId());
         Long resultId = commandService.handle(command);
         return ResponseEntity.ok(resultId);
     }
 
     @PostMapping("/{id}/resend")
-    public ResponseEntity<Long> resendInvitation(
-            @PathVariable Long id,
-            @RequestParam(required = false) Long relativeId,
-            Principal principal) {
-        Long effectiveRelativeId = relativeId;
-        if (effectiveRelativeId == null && principal != null) {
-            try {
-                UserId userId = new UserId(Long.valueOf(principal.getName()));
-                effectiveRelativeId = relativeRepository.findByUserId(userId).map(Relative::getId).orElse(1L);
-            } catch (Exception e) {
-                effectiveRelativeId = 1L;
-            }
-        }
-        if (effectiveRelativeId == null) {
-            effectiveRelativeId = 1L;
-        }
-        ResendInvitationCommand command = new ResendInvitationCommand(id, effectiveRelativeId);
+    public ResponseEntity<Long> resendInvitation(@PathVariable Long id, Principal principal) {
+        var invitation = accessService.requireManageInvitation(id, CallerIdentity.requireUserId(principal));
+        ResendInvitationCommand command = new ResendInvitationCommand(id, invitation.getAssistedPerson().getRelative().getId());
         Long resultId = commandService.handle(command);
         return ResponseEntity.ok(resultId);
     }
@@ -146,7 +157,12 @@ public class InvitationsController {
     @GetMapping("/{id}")
     public ResponseEntity<InvitationResource> getInvitationById(@PathVariable Long id) {
         return queryService.handle(new GetInvitationByIdQuery(id))
-                .map(InvitationResourceAssembler::toResourceFromEntity)
+                .map(invitation -> {
+                    Boolean isNewUser = externalIamService != null 
+                            ? !externalIamService.existsUserByEmail(invitation.getInviteeEmail().email())
+                            : (invitation.getCaregiverUserId() == null);
+                    return InvitationResourceAssembler.toResourceFromEntity(invitation, isNewUser);
+                })
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
     }
@@ -155,46 +171,42 @@ public class InvitationsController {
     public ResponseEntity<List<InvitationResource>> getInvitations(
             Principal principal,
             @RequestParam(required = false) Long assistedPersonId) {
+        Long userId = CallerIdentity.requireUserId(principal);
         if (assistedPersonId != null) {
-            List<InvitationResource> list = queryService.handle(new GetInvitationsByAssistedPersonIdQuery(assistedPersonId))
+            accessService.requireManage(assistedPersonId, userId);
+            List<InvitationResource> list = queryService
+                    .handle(new GetInvitationsByAssistedPersonIdQuery(assistedPersonId))
                     .stream()
                     .map(InvitationResourceAssembler::toResourceFromEntity)
                     .toList();
             return ResponseEntity.ok(list);
         }
-        if (principal != null) {
-            try {
-                UserId userId = new UserId(Long.valueOf(principal.getName()));
-                var relativeOpt = relativeRepository.findByUserId(userId);
-                if (relativeOpt.isPresent()) {
-                    var persons = assistedPersonRepository.findAllByRelativeId(relativeOpt.get().getId());
-                    List<InvitationResource> all = new ArrayList<>();
-                    for (var person : persons) {
-                        all.addAll(queryService.handle(new GetInvitationsByAssistedPersonIdQuery(person.getId()))
-                                .stream()
-                                .map(InvitationResourceAssembler::toResourceFromEntity)
-                                .toList());
-                    }
-                    return ResponseEntity.ok(all);
-                }
-            } catch (Exception e) {
-                log.warn("Could not find invitations by principal {}: {}", principal.getName(), e.getMessage());
-            }
-        }
-        var persons = assistedPersonRepository.findAll();
+        // Without a person: the invitations of the persons the caller is in charge of, never of anyone else.
         List<InvitationResource> all = new ArrayList<>();
-        for (var person : persons) {
-            all.addAll(queryService.handle(new GetInvitationsByAssistedPersonIdQuery(person.getId()))
-                    .stream()
-                    .map(InvitationResourceAssembler::toResourceFromEntity)
-                    .toList());
+        var relativeOpt = relativeQueryService.handle(new GetRelativeByUserIdQuery(userId));
+        if (relativeOpt.isPresent()) {
+            var persons = assistedPersonQueryService
+                    .handle(new GetAssistedPersonsByRelativeIdQuery(relativeOpt.get().getId()));
+            for (var person : persons) {
+                all.addAll(queryService.handle(new GetInvitationsByAssistedPersonIdQuery(person.getId()))
+                        .stream()
+                        .map(InvitationResourceAssembler::toResourceFromEntity)
+                        .toList());
+            }
         }
         return ResponseEntity.ok(all);
     }
 
     @GetMapping("/pending")
-    public ResponseEntity<List<InvitationResource>> getPendingInvitations(@RequestParam Long caregiverUserId) {
-        List<InvitationResource> list = queryService.handle(new GetPendingInvitationsByCaregiverUserIdQuery(caregiverUserId))
+    public ResponseEntity<List<InvitationResource>> getPendingInvitations(
+            @RequestParam(required = false) Long caregiverUserId, Principal principal) {
+        // The pending invitations of an account are read by that account only.
+        Long userId = CallerIdentity.requireUserId(principal);
+        if (caregiverUserId != null && !caregiverUserId.equals(userId)) {
+            throw new AssistanceAccessDeniedException("The invitations of another user cannot be read.");
+        }
+        List<InvitationResource> list = queryService
+                .handle(new GetPendingInvitationsByCaregiverUserIdQuery(userId))
                 .stream()
                 .map(InvitationResourceAssembler::toResourceFromEntity)
                 .toList();

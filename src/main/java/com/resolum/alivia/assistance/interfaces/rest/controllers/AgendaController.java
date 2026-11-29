@@ -1,19 +1,21 @@
 package com.resolum.alivia.assistance.interfaces.rest.controllers;
 
-import com.resolum.alivia.assistance.domain.model.aggregates.CareActivity;
 import com.resolum.alivia.assistance.domain.model.queries.GetAgendaByAssistedPersonIdQuery;
 import com.resolum.alivia.assistance.domain.model.queries.GetAgendaByCaregiverIdQuery;
+import com.resolum.alivia.assistance.domain.model.queries.GetAssistedPersonsByRelativeIdQuery;
+import com.resolum.alivia.assistance.domain.model.queries.GetCaregiversByUserIdQuery;
+import com.resolum.alivia.assistance.domain.model.queries.GetRelativeByUserIdQuery;
 import com.resolum.alivia.assistance.domain.model.valueobjects.AgendaItem;
 import com.resolum.alivia.assistance.domain.model.valueobjects.OccurrenceStatus;
 import com.resolum.alivia.assistance.domain.model.valueobjects.ReminderPriority;
-import com.resolum.alivia.assistance.domain.repositories.AssistedPersonRepository;
-import com.resolum.alivia.assistance.domain.repositories.CareActivityRepository;
-import com.resolum.alivia.assistance.domain.repositories.CaregiverRepository;
-import com.resolum.alivia.assistance.domain.repositories.RelativeRepository;
+import com.resolum.alivia.assistance.domain.services.AssistanceAccessService;
+import com.resolum.alivia.assistance.domain.services.AssistedPersonQueryService;
 import com.resolum.alivia.assistance.domain.services.CareActivityQueryService;
+import com.resolum.alivia.assistance.domain.services.CaregiverQueryService;
+import com.resolum.alivia.assistance.domain.services.RelativeQueryService;
+import com.resolum.alivia.assistance.interfaces.rest.CallerIdentity;
 import com.resolum.alivia.assistance.interfaces.rest.resources.CareAgendaItemResource;
 import com.resolum.alivia.assistance.interfaces.rest.transform.CareAgendaItemResourceAssembler;
-import com.resolum.alivia.shared.domain.model.valueobjects.UserId;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
@@ -35,24 +37,24 @@ import java.util.List;
 public class AgendaController {
 
     private final CareActivityQueryService careActivityQueryService;
-    private final CareActivityRepository careActivityRepository;
-    private final AssistedPersonRepository assistedPersonRepository;
-    private final RelativeRepository relativeRepository;
-    private final CaregiverRepository caregiverRepository;
+    private final RelativeQueryService relativeQueryService;
+    private final AssistedPersonQueryService assistedPersonQueryService;
+    private final CaregiverQueryService caregiverQueryService;
+    private final AssistanceAccessService accessService;
 
     public AgendaController(CareActivityQueryService careActivityQueryService,
-                            CareActivityRepository careActivityRepository,
-                            AssistedPersonRepository assistedPersonRepository,
-                            RelativeRepository relativeRepository,
-                            CaregiverRepository caregiverRepository) {
+            RelativeQueryService relativeQueryService,
+            AssistedPersonQueryService assistedPersonQueryService,
+            CaregiverQueryService caregiverQueryService,
+            AssistanceAccessService accessService) {
+        this.accessService = accessService;
         this.careActivityQueryService = careActivityQueryService;
-        this.careActivityRepository = careActivityRepository;
-        this.assistedPersonRepository = assistedPersonRepository;
-        this.relativeRepository = relativeRepository;
-        this.caregiverRepository = caregiverRepository;
+        this.relativeQueryService = relativeQueryService;
+        this.assistedPersonQueryService = assistedPersonQueryService;
+        this.caregiverQueryService = caregiverQueryService;
     }
 
-    @GetMapping(path = {"/care-agenda", "/agenda"})
+    @GetMapping(path = { "/care-agenda", "/agenda" })
     @Operation(summary = "Get care agenda for period", description = "Returns care agenda occurrences for given date range")
     public ResponseEntity<List<CareAgendaItemResource>> getCareAgenda(
             Principal principal,
@@ -63,40 +65,32 @@ public class AgendaController {
             @RequestParam(required = false) OccurrenceStatus status,
             @RequestParam(required = false) ReminderPriority priority) {
 
+        Long userId = CallerIdentity.requireUserId(principal);
         List<AgendaItem> items = new ArrayList<>();
         if (assistedPersonId != null) {
-            items.addAll(careActivityQueryService.handle(new GetAgendaByAssistedPersonIdQuery(assistedPersonId, from, to)));
+            accessService.requireRead(assistedPersonId, userId);
+            items.addAll(
+                    careActivityQueryService.handle(new GetAgendaByAssistedPersonIdQuery(assistedPersonId, from, to)));
         } else if (caregiverId != null) {
+            accessService.requireReadCaregiver(caregiverId, userId);
             items.addAll(careActivityQueryService.handle(new GetAgendaByCaregiverIdQuery(caregiverId, from, to)));
-        } else if (principal != null) {
-            try {
-                UserId userId = new UserId(Long.valueOf(principal.getName()));
-                var relativeOpt = relativeRepository.findByUserId(userId);
-                if (relativeOpt.isPresent()) {
-                    var persons = assistedPersonRepository.findAllByRelativeId(relativeOpt.get().getId());
-                    for (var person : persons) {
-                        items.addAll(careActivityQueryService.handle(new GetAgendaByAssistedPersonIdQuery(person.getId(), from, to)));
-                    }
-                } else {
-                    var caregivers = caregiverRepository.findAllByUserId(userId);
-                    for (var caregiver : caregivers) {
-                        items.addAll(careActivityQueryService.handle(new GetAgendaByCaregiverIdQuery(caregiver.getId(), from, to)));
-                    }
+        } else {
+            // Without a filter: the agenda of the persons the caller is in charge of or, for a caregiver, the
+            // activities assigned to the caregiver. Never the agenda of persons the caller does not take care of.
+            var relativeOpt = relativeQueryService.handle(new GetRelativeByUserIdQuery(userId));
+            if (relativeOpt.isPresent()) {
+                var persons = assistedPersonQueryService
+                        .handle(new GetAssistedPersonsByRelativeIdQuery(relativeOpt.get().getId()));
+                for (var person : persons) {
+                    items.addAll(careActivityQueryService
+                            .handle(new GetAgendaByAssistedPersonIdQuery(person.getId(), from, to)));
                 }
-            } catch (Exception e) {
-                log.warn("Could not resolve agenda for principal {}: {}", principal.getName(), e.getMessage());
-            }
-        }
-
-        if (items.isEmpty() && assistedPersonId == null && caregiverId == null) {
-            var activeActivities = careActivityRepository.findAllActive();
-            var personIds = activeActivities.stream()
-                    .filter(a -> a.getAssistedPerson() != null)
-                    .map(a -> a.getAssistedPerson().getId())
-                    .distinct()
-                    .toList();
-            for (Long pId : personIds) {
-                items.addAll(careActivityQueryService.handle(new GetAgendaByAssistedPersonIdQuery(pId, from, to)));
+            } else {
+                var caregivers = caregiverQueryService.handle(new GetCaregiversByUserIdQuery(userId));
+                for (var caregiver : caregivers) {
+                    items.addAll(careActivityQueryService
+                            .handle(new GetAgendaByCaregiverIdQuery(caregiver.getId(), from, to)));
+                }
             }
         }
 
@@ -110,21 +104,28 @@ public class AgendaController {
         return ResponseEntity.ok(resources);
     }
 
-    @GetMapping(path = {"/agenda/assisted-persons/{assistedPersonId}", "/care-agenda/assisted-persons/{assistedPersonId}"})
+    @GetMapping(path = { "/agenda/assisted-persons/{assistedPersonId}",
+            "/care-agenda/assisted-persons/{assistedPersonId}" })
     public ResponseEntity<List<CareAgendaItemResource>> getAgendaByAssistedPersonId(
             @PathVariable Long assistedPersonId,
+            Principal principal,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        List<AgendaItem> agenda = careActivityQueryService.handle(new GetAgendaByAssistedPersonIdQuery(assistedPersonId, from, to));
+        accessService.requireRead(assistedPersonId, CallerIdentity.requireUserId(principal));
+        List<AgendaItem> agenda = careActivityQueryService
+                .handle(new GetAgendaByAssistedPersonIdQuery(assistedPersonId, from, to));
         return ResponseEntity.ok(agenda.stream().map(CareAgendaItemResourceAssembler::toResourceFromEntity).toList());
     }
 
-    @GetMapping(path = {"/agenda/caregivers/{caregiverId}", "/care-agenda/caregivers/{caregiverId}"})
+    @GetMapping(path = { "/agenda/caregivers/{caregiverId}", "/care-agenda/caregivers/{caregiverId}" })
     public ResponseEntity<List<CareAgendaItemResource>> getAgendaByCaregiverId(
             @PathVariable Long caregiverId,
+            Principal principal,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        List<AgendaItem> agenda = careActivityQueryService.handle(new GetAgendaByCaregiverIdQuery(caregiverId, from, to));
+        accessService.requireReadCaregiver(caregiverId, CallerIdentity.requireUserId(principal));
+        List<AgendaItem> agenda = careActivityQueryService
+                .handle(new GetAgendaByCaregiverIdQuery(caregiverId, from, to));
         return ResponseEntity.ok(agenda.stream().map(CareAgendaItemResourceAssembler::toResourceFromEntity).toList());
     }
 }

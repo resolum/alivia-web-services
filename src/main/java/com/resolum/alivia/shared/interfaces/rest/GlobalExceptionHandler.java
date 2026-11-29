@@ -50,6 +50,7 @@ import com.resolum.alivia.iam.domain.exceptions.InvalidCredentialsException;
 import com.resolum.alivia.iam.domain.exceptions.InvalidRefreshTokenException;
 import com.resolum.alivia.iam.domain.exceptions.InvalidVerificationTokenException;
 import com.resolum.alivia.iam.domain.exceptions.RegistrationUnavailableException;
+import com.resolum.alivia.iam.domain.exceptions.RolesIncompatibleException;
 import com.resolum.alivia.iam.domain.exceptions.SignUpValidationException;
 import com.resolum.alivia.iam.domain.exceptions.VerificationResendTooSoonException;
 import com.resolum.alivia.iam.domain.exceptions.VerificationTokenExpiredException;
@@ -78,6 +79,10 @@ import com.resolum.alivia.operations.domain.exceptions.TechnicalOrderNotFound;
 import com.resolum.alivia.operations.domain.exceptions.TechnicalOrderNotScheduled;
 import com.resolum.alivia.operations.domain.exceptions.TechnicalOrderAccessDenied;
 import com.resolum.alivia.operations.domain.exceptions.InstalledDeviceAlreadyRegistered;
+import com.resolum.alivia.operations.domain.exceptions.InstallationAssetNotFound;
+import com.resolum.alivia.operations.domain.exceptions.InstallationAssetTypeMismatch;
+import com.resolum.alivia.operations.domain.exceptions.InstallationContextMissing;
+import com.resolum.alivia.operations.domain.exceptions.RequiredInstallationEdgeMissing;
 import com.resolum.alivia.operations.domain.exceptions.TechnicianNotEligible;
 import com.resolum.alivia.operations.interfaces.rest.transform.TechnicalOrderResourceFromEntityAssembler;
 import com.resolum.alivia.subscriptions.domain.exceptions.PreauthorizationUnavailable;
@@ -90,6 +95,15 @@ import com.resolum.alivia.profiles.domain.exceptions.DniNotEditableException;
 import com.resolum.alivia.profiles.domain.exceptions.EmailAddressAlreadyExistsException;
 import com.resolum.alivia.profiles.domain.exceptions.EmailNotEditableException;
 import com.resolum.alivia.profiles.domain.exceptions.HouseholdAccessDeniedException;
+import com.resolum.alivia.profiles.domain.exceptions.ProfileAccessDeniedException;
+import com.resolum.alivia.tracking.domain.exceptions.AssistedPersonNotAccessible;
+import com.resolum.alivia.tracking.domain.exceptions.AssistedPersonWithoutHousehold;
+import com.resolum.alivia.tracking.domain.exceptions.BatchTooLarge;
+import com.resolum.alivia.tracking.domain.exceptions.DeviceNotAccessible;
+import com.resolum.alivia.tracking.domain.exceptions.EdgeNotInInstallation;
+import com.resolum.alivia.tracking.domain.exceptions.InvalidHistoryQuery;
+import com.resolum.alivia.tracking.domain.exceptions.InvalidTrackingData;
+import com.resolum.alivia.tracking.domain.exceptions.TrackingStorageUnavailable;
 import com.resolum.alivia.profiles.domain.exceptions.HouseholdNotFoundException;
 import com.resolum.alivia.profiles.domain.exceptions.LegalNameAlreadyExistsException;
 import com.resolum.alivia.profiles.domain.exceptions.OwnProfileNotFoundException;
@@ -97,6 +111,7 @@ import com.resolum.alivia.profiles.domain.exceptions.PersonProfileNotFoundExcept
 import com.resolum.alivia.profiles.domain.exceptions.RucAlreadyExistsException;
 import com.resolum.alivia.profiles.domain.exceptions.StaffProfileNotFoundException;
 import com.resolum.alivia.shared.infrastructure.web.CorrelationIdFilter;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.http.HttpHeaders;
@@ -107,6 +122,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.validation.FieldError;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -114,6 +130,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -306,6 +323,55 @@ public class GlobalExceptionHandler {
                 exception.getMessage(), List.of());
     }
 
+    @ExceptionHandler(EdgeNotInInstallation.class)
+    public ProblemDetail handleEdgeNotInInstallation(EdgeNotInInstallation exception) {
+        return problem(HttpStatus.NOT_FOUND, "edge_without_installation", exception.getMessage(), List.of());
+    }
+
+    @ExceptionHandler(InvalidHistoryQuery.class)
+    public ProblemDetail handleInvalidHistoryQuery(InvalidHistoryQuery exception) {
+        return problem(HttpStatus.BAD_REQUEST, exception.code(), exception.getMessage(), List.of());
+    }
+
+    @ExceptionHandler(AssistedPersonNotAccessible.class)
+    public ProblemDetail handleAssistedPersonNotAccessible(AssistedPersonNotAccessible exception) {
+        return problem(HttpStatus.NOT_FOUND, "assisted_person_not_found", exception.getMessage(), List.of());
+    }
+
+    @ExceptionHandler(AssistedPersonWithoutHousehold.class)
+    public ProblemDetail handleAssistedPersonWithoutHousehold(AssistedPersonWithoutHousehold exception) {
+        return problem(HttpStatus.NOT_FOUND, "assisted_person_without_household", exception.getMessage(), List.of());
+    }
+
+    @ExceptionHandler(DeviceNotAccessible.class)
+    public ProblemDetail handleDeviceNotAccessible(DeviceNotAccessible exception) {
+        return problem(HttpStatus.NOT_FOUND, "device_not_found", exception.getMessage(), List.of());
+    }
+
+    @ExceptionHandler(BatchTooLarge.class)
+    public ProblemDetail handleBatchTooLarge(BatchTooLarge exception) {
+        return problem(HttpStatus.BAD_REQUEST, "batch_too_large", exception.getMessage(), List.of());
+    }
+
+    @ExceptionHandler(TrackingStorageUnavailable.class)
+    public ResponseEntity<ProblemDetail> handleTrackingStorageUnavailable(TrackingStorageUnavailable exception) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(HttpHeaders.RETRY_AFTER, "5")
+                .body(problem(HttpStatus.SERVICE_UNAVAILABLE, "tracking_storage_unavailable",
+                        exception.getMessage(), List.of()));
+    }
+
+    @ExceptionHandler(InvalidTrackingData.class)
+    public ProblemDetail handleInvalidTrackingData(InvalidTrackingData exception) {
+        return problem(HttpStatus.BAD_REQUEST, exception.reason().code(), exception.getMessage(), List.of());
+    }
+
+    @ExceptionHandler(ProfileAccessDeniedException.class)
+    public ProblemDetail handleProfileAccessDenied(ProfileAccessDeniedException exception) {
+        return problem(HttpStatus.FORBIDDEN, "profile_access_denied",
+                exception.getMessage(), List.of());
+    }
+
     @ExceptionHandler(HouseholdAccessDeniedException.class)
     public ProblemDetail handleHouseholdAccessDenied(HouseholdAccessDeniedException exception) {
         return problem(HttpStatus.FORBIDDEN, "household_access_denied",
@@ -354,6 +420,26 @@ public class GlobalExceptionHandler {
     public ProblemDetail handleInvalidArgument(IllegalArgumentException exception) {
         return problem(HttpStatus.BAD_REQUEST, "invalid_argument",
                 exception.getMessage(), List.of());
+    }
+
+    @ExceptionHandler(InstallationAssetNotFound.class)
+    public ProblemDetail handleInstallationAssetNotFound(InstallationAssetNotFound exception) {
+        return problem(HttpStatus.NOT_FOUND, "installation_asset_not_found", exception.getMessage(), List.of());
+    }
+
+    @ExceptionHandler(InstallationAssetTypeMismatch.class)
+    public ProblemDetail handleInstallationAssetTypeMismatch(InstallationAssetTypeMismatch exception) {
+        return problem(HttpStatus.CONFLICT, "installation_asset_type_mismatch", exception.getMessage(), List.of());
+    }
+
+    @ExceptionHandler(InstallationContextMissing.class)
+    public ProblemDetail handleInstallationContextMissing(InstallationContextMissing exception) {
+        return problem(HttpStatus.CONFLICT, "installation_context_missing", exception.getMessage(), List.of());
+    }
+
+    @ExceptionHandler(RequiredInstallationEdgeMissing.class)
+    public ProblemDetail handleRequiredInstallationEdgeMissing(RequiredInstallationEdgeMissing exception) {
+        return problem(HttpStatus.UNPROCESSABLE_ENTITY, "required_installation_edge_missing", exception.getMessage(), List.of());
     }
 
     @ExceptionHandler(PlanNotFound.class)
@@ -670,8 +756,18 @@ public class GlobalExceptionHandler {
                 "Registration is temporarily unavailable.", List.of());
     }
 
+    @ExceptionHandler(RolesIncompatibleException.class)
+    public ProblemDetail handleRolesIncompatible(RolesIncompatibleException exception) {
+        return problem(HttpStatus.CONFLICT, "roles_incompatible", exception.getMessage(), List.of());
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
-    public ProblemDetail handleAccessDenied() {
+    public ProblemDetail handleAccessDenied(HttpServletRequest request) {
+        // The front tells the user the attempt was recorded: this line is that record.
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        log.warn("Access denied: user={} method={} path={} at={}",
+                authentication == null ? "anonymous" : authentication.getName(),
+                request.getMethod(), request.getRequestURI(), Instant.now());
         return problem(HttpStatus.FORBIDDEN, "access_denied",
                 "The authenticated user is not allowed to perform this action.", List.of());
     }

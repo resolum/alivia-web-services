@@ -74,4 +74,14 @@ public class ExternalIamService {
     public boolean existsUserByEmail(String email) {
         return iamContextFacade.existsUserByEmail(email);
     }
+
+    /**
+     * Looks up the IAM account registered with the given email.
+     *
+     * @param email the email to look up
+     * @return the IAM user ID, or empty when no account uses it
+     */
+    public java.util.Optional<Long> findUserIdByEmail(String email) {
+        return iamContextFacade.findUserIdByEmail(email);
+    }
 }

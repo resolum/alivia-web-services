@@ -14,7 +14,9 @@ import com.resolum.alivia.communications.domain.repositories.PushDeviceRepositor
 import com.resolum.alivia.communications.domain.services.NotificationCommandService;
 import com.resolum.alivia.shared.domain.model.valueobjects.UserId;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -29,13 +31,17 @@ public class NotificationCommandServiceImpl implements NotificationCommandServic
     private final NotificationRepository notificationRepository;
     private final PushDeviceRepository pushDeviceRepository;
     private final PushNotificationSender pushSender;
+    // Proxy of this bean: a call through `this` would skip the REQUIRES_NEW transaction of each send.
+    private final NotificationCommandService self;
 
     public NotificationCommandServiceImpl(NotificationRepository notificationRepository,
                                           PushDeviceRepository pushDeviceRepository,
-                                          PushNotificationSender pushSender) {
+                                          PushNotificationSender pushSender,
+                                          @Lazy NotificationCommandService self) {
         this.notificationRepository = notificationRepository;
         this.pushDeviceRepository = pushDeviceRepository;
         this.pushSender = pushSender;
+        this.self = self;
     }
 
     @Override
@@ -52,7 +58,12 @@ public class NotificationCommandServiceImpl implements NotificationCommandServic
         return saved.getId();
     }
 
+    /**
+     * Sends the push notification and keeps its delivery status. It runs in its own transaction because it is called
+     * after the notification's transaction committed, where joining that transaction would never save the status.
+     */
     @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void handle(SendPushNotificationCommand command) {
         Notification notification = notificationRepository.findById(command.notificationId())
                 .orElseThrow(() -> new NotificationNotFound(command.notificationId()));
@@ -74,7 +85,9 @@ public class NotificationCommandServiceImpl implements NotificationCommandServic
 
         for (PushDevice device : devices) {
             try {
-                boolean sent = pushSender.sendNotification(device.getToken(), device.getPlatform(), notification.getTitle(), notification.getBody(), data);
+                boolean sent = notification.getType().isUrgent()
+                        ? pushSender.sendHighPriorityAlert(device.getToken(), device.getPlatform(), notification.getTitle(), notification.getBody(), data)
+                        : pushSender.sendNotification(device.getToken(), device.getPlatform(), notification.getTitle(), notification.getBody(), data);
                 if (sent) {
                     anySuccess = true;
                 } else if (pushSender.isTokenInvalid(device.getToken())) {
@@ -100,7 +113,7 @@ public class NotificationCommandServiceImpl implements NotificationCommandServic
         List<Notification> undelivered = notificationRepository.findByPushStatusAndPushAttemptsLessThan(PushStatus.UNDELIVERED, maxAttempts);
         for (Notification n : undelivered) {
             try {
-                handle(new SendPushNotificationCommand(n.getId()));
+                self.handle(new SendPushNotificationCommand(n.getId()));
             } catch (Exception e) {
                 log.error("Failed to retry push notification {}: {}", n.getId(), e.getMessage());
             }
