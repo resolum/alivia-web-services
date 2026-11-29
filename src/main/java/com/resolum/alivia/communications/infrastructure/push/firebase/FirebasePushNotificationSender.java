@@ -13,6 +13,7 @@ import com.resolum.alivia.communications.application.internal.outboundservices.p
 import com.resolum.alivia.communications.domain.model.valueobjects.PushPlatform;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
@@ -27,6 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Slf4j
 @Component
+@Primary
 @ConditionalOnProperty(prefix = "alivia.communications.push", name = "provider", havingValue = "firebase")
 public class FirebasePushNotificationSender implements PushNotificationSender {
 

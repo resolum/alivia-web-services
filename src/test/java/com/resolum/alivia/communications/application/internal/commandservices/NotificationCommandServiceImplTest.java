@@ -14,6 +14,7 @@ import com.resolum.alivia.communications.domain.model.valueobjects.PushPlatform;
 import com.resolum.alivia.communications.domain.model.valueobjects.PushStatus;
 import com.resolum.alivia.communications.domain.repositories.NotificationRepository;
 import com.resolum.alivia.communications.domain.repositories.PushDeviceRepository;
+import com.resolum.alivia.communications.domain.services.NotificationCommandService;
 import com.resolum.alivia.shared.domain.model.valueobjects.UserId;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,7 @@ class NotificationCommandServiceImplTest {
     private NotificationRepository notificationRepository;
     private PushDeviceRepository pushDeviceRepository;
     private PushNotificationSender pushSender;
+    private NotificationCommandService self;
     private NotificationCommandServiceImpl service;
 
     @BeforeEach
@@ -38,7 +40,23 @@ class NotificationCommandServiceImplTest {
         notificationRepository = mock(NotificationRepository.class);
         pushDeviceRepository = mock(PushDeviceRepository.class);
         pushSender = mock(PushNotificationSender.class);
-        service = new NotificationCommandServiceImpl(notificationRepository, pushDeviceRepository, pushSender);
+        self = mock(NotificationCommandService.class);
+        service = new NotificationCommandServiceImpl(notificationRepository, pushDeviceRepository, pushSender, self);
+    }
+
+    @Test
+    void retrySendsEachUndeliveredNotificationThroughTheProxy() {
+        Notification first = mock(Notification.class);
+        Notification second = mock(Notification.class);
+        when(first.getId()).thenReturn(1L);
+        when(second.getId()).thenReturn(2L);
+        when(notificationRepository.findByPushStatusAndPushAttemptsLessThan(PushStatus.UNDELIVERED, 5))
+                .thenReturn(List.of(first, second));
+        doThrow(new RuntimeException("boom")).when(self).handle(new SendPushNotificationCommand(1L));
+
+        service.handle(new RetryUndeliveredPushNotificationsCommand(null));
+
+        verify(self).handle(new SendPushNotificationCommand(2L));
     }
 
     @Test

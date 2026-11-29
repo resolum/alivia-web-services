@@ -14,6 +14,7 @@ import com.resolum.alivia.communications.domain.repositories.PushDeviceRepositor
 import com.resolum.alivia.communications.domain.services.NotificationCommandService;
 import com.resolum.alivia.shared.domain.model.valueobjects.UserId;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,13 +31,17 @@ public class NotificationCommandServiceImpl implements NotificationCommandServic
     private final NotificationRepository notificationRepository;
     private final PushDeviceRepository pushDeviceRepository;
     private final PushNotificationSender pushSender;
+    // Proxy of this bean: a call through `this` would skip the REQUIRES_NEW transaction of each send.
+    private final NotificationCommandService self;
 
     public NotificationCommandServiceImpl(NotificationRepository notificationRepository,
                                           PushDeviceRepository pushDeviceRepository,
-                                          PushNotificationSender pushSender) {
+                                          PushNotificationSender pushSender,
+                                          @Lazy NotificationCommandService self) {
         this.notificationRepository = notificationRepository;
         this.pushDeviceRepository = pushDeviceRepository;
         this.pushSender = pushSender;
+        this.self = self;
     }
 
     @Override
@@ -108,7 +113,7 @@ public class NotificationCommandServiceImpl implements NotificationCommandServic
         List<Notification> undelivered = notificationRepository.findByPushStatusAndPushAttemptsLessThan(PushStatus.UNDELIVERED, maxAttempts);
         for (Notification n : undelivered) {
             try {
-                handle(new SendPushNotificationCommand(n.getId()));
+                self.handle(new SendPushNotificationCommand(n.getId()));
             } catch (Exception e) {
                 log.error("Failed to retry push notification {}: {}", n.getId(), e.getMessage());
             }
