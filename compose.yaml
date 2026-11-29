@@ -1,6 +1,6 @@
 services:
   mongodb:
-    image: 'mongo:8.0'
+    image: 'mongo:latest'
     environment:
       - 'MONGO_INITDB_DATABASE=alivia_db'
     ports:
