@@ -92,6 +92,43 @@ class HomeEventsWebSocketTest {
         assertThat(mine).hasSize(2);
     }
 
+    @Test
+    void a_ping_is_answered_and_a_broken_session_is_dropped() throws Exception {
+        var sent = new ArrayList<String>();
+        var session = session(300L, 5L, sent);
+        handler.afterConnectionEstablished(session);
+
+        handler.handleMessage(session, new TextMessage(" PING "));
+        handler.handleMessage(session, new TextMessage("hola"));
+        assertThat(sent).containsExactly(sent.get(0), "pong");
+
+        handler.on(new DeviceEventRecordedEvent(DeviceEvent.byServer("dc-edge-3-3", EventType.EDGE_DISCONNECTED, 3L,
+                30L, null, null, T0, null)));
+        assertThat(sent).hasSize(2);
+
+        handler.handleTransportError(session, new IllegalStateException("gone"));
+        handler.on(new DeviceEventRecordedEvent(DeviceEvent.byServer("dc-edge-3-4", EventType.EDGE_DISCONNECTED, 3L,
+                30L, 300L, null, T0, null)));
+        assertThat(sent).hasSize(2);
+    }
+
+    @Test
+    void a_session_that_cannot_be_written_stops_being_followed() throws Exception {
+        var broken = session(300L, 5L, new ArrayList<>());
+        handler.afterConnectionEstablished(broken);
+        doAnswer(call -> { throw new java.io.IOException("closed"); }).when(broken).sendMessage(any());
+
+        handler.on(new DeviceEventRecordedEvent(DeviceEvent.byServer("dc-edge-3-5", EventType.EDGE_DISCONNECTED, 3L,
+                30L, 300L, null, T0, null)));
+        handler.on(new DeviceEventRecordedEvent(DeviceEvent.byServer("dc-edge-3-6", EventType.EDGE_DISCONNECTED, 3L,
+                30L, 300L, null, T0, null)));
+
+        verify(broken, org.mockito.Mockito.times(2)).sendMessage(any());
+        var unknown = mock(WebSocketSession.class);
+        when(unknown.getAttributes()).thenReturn(new HashMap<>());
+        handler.afterConnectionClosed(unknown, CloseStatus.NORMAL);
+    }
+
     private static ServerHttpRequest request(String path, String principal) {
         var request = mock(ServerHttpRequest.class);
         when(request.getURI()).thenReturn(URI.create("http://localhost" + path));

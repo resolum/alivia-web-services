@@ -17,6 +17,10 @@ import com.resolum.alivia.hcm.domain.exceptions.EmployeeNotFound;
 import com.resolum.alivia.hcm.domain.exceptions.EmployeeNotInBusiness;
 import com.resolum.alivia.iam.domain.exceptions.AccountNotPendingVerificationException;
 import com.resolum.alivia.iam.domain.exceptions.DniAlreadyRegisteredException;
+import com.resolum.alivia.operations.domain.exceptions.InstallationAssetNotFound;
+import com.resolum.alivia.operations.domain.exceptions.InstallationAssetTypeMismatch;
+import com.resolum.alivia.operations.domain.exceptions.InstallationContextMissing;
+import com.resolum.alivia.operations.domain.exceptions.RequiredInstallationEdgeMissing;
 import com.resolum.alivia.profiles.domain.exceptions.BusinessNameAlreadyExistsException;
 import com.resolum.alivia.profiles.domain.exceptions.BusinessProfileNotFoundException;
 import com.resolum.alivia.profiles.domain.exceptions.DniAlreadyExistsException;
@@ -337,6 +341,20 @@ class GlobalExceptionHandlerTest {
         public ProblemDetail getBody() {
             return body;
         }
+    }
+
+    @Test
+    void installationExceptionsAreHandledWithAppropriateStatusAndCode() {
+        var handler = new GlobalExceptionHandler();
+
+        assertThat(handler.handleInstallationAssetNotFound(new InstallationAssetNotFound()).getStatus())
+                .isEqualTo(HttpStatus.NOT_FOUND.value());
+        assertThat(handler.handleInstallationAssetTypeMismatch(new InstallationAssetTypeMismatch()).getStatus())
+                .isEqualTo(HttpStatus.CONFLICT.value());
+        assertThat(handler.handleInstallationContextMissing(new InstallationContextMissing("x")).getProperties())
+                .containsEntry("code", "installation_context_missing");
+        assertThat(handler.handleRequiredInstallationEdgeMissing(new RequiredInstallationEdgeMissing("x")).getStatus())
+                .isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY.value());
     }
 
     @Test
